@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace GuzzleHttp\Promise\Tests;
 
+use GuzzleHttp\Promise\CancellationException;
 use GuzzleHttp\Promise\Coroutine;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\Promise;
@@ -179,5 +180,53 @@ class CoroutineTest extends TestCase
         });
 
         $this->assertSame(3, $promise->wait());
+    }
+
+    public function testCancelForwardsToCurrentPromiseOnce(): void
+    {
+        $yielded = $this->createMock(PromiseInterface::class);
+        $yielded->method('then')->willReturnSelf();
+        $yielded->expects($this->once())->method('cancel');
+        $coroutine = Coroutine::of(function () use ($yielded): \Generator {
+            yield $yielded;
+        });
+
+        $coroutine->cancel();
+
+        $this->assertSame(PromiseInterface::REJECTED, $coroutine->getState());
+    }
+
+    public function testCancelsPromiseYieldedWhileCancellingCurrentPromise(): void
+    {
+        $onRejected = null;
+        $yielded = $this->createMock(PromiseInterface::class);
+        $yielded->method('then')
+            ->willReturnCallback(function (?callable $onFulfilled, ?callable $onRejectedCallback) use (&$onRejected, $yielded): PromiseInterface {
+                $onRejected = $onRejectedCallback;
+
+                return $yielded;
+            });
+        $yielded->expects($this->once())
+            ->method('cancel')
+            ->willReturnCallback(function () use (&$onRejected): void {
+                $onRejected(new CancellationException('Promise has been cancelled'));
+            });
+        $called = false;
+        $next = new Promise(null, function () use (&$called): void {
+            $called = true;
+        });
+        $coroutine = Coroutine::of(function () use ($yielded, $next): \Generator {
+            try {
+                yield $yielded;
+            } catch (CancellationException $e) {
+                yield $next;
+            }
+        });
+
+        $coroutine->cancel();
+
+        $this->assertTrue($called);
+        $this->assertSame(PromiseInterface::REJECTED, $next->getState());
+        $this->assertSame(PromiseInterface::REJECTED, $coroutine->getState());
     }
 }
