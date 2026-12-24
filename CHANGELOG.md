@@ -11,6 +11,15 @@
 - Changed cancelling an adopting promise to cancel the adopted promise
 - Changed adoption of foreign thenables to follow the Promises/A+ resolution procedure
 
+### Fixed
+
+- Fixed quadratic memory use when chaining and cancelling long promise chains
+- Fixed `EachPromise` leaving its aggregate pending when callbacks or refills throw
+- Fixed `EachPromise` skipping items when concurrency shrinks or callbacks re-enter
+- Fixed `Utils::some()` ordering winners by key and starting lazy work for zero winners
+- Fixed `Coroutine::cancel()` cancelling the same current promise twice
+- Fixed indirect promise adoption cycles hanging `wait()` instead of rejecting with `TypeError`
+
 ### Removed
 
 - Dropped support for PHP 7

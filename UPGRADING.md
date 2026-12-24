@@ -65,7 +65,8 @@ throw an `InvalidArgumentException` for a promise or other thenable reason,
 where 3.x silently adopted the promise's eventual state. A reason that a foreign
 thenable rejects with is passed on as it is, even when it is a thenable.
 Resolving or rejecting a promise with itself now rejects it with a `TypeError`
-instead of throwing a `LogicException`.
+instead of throwing a `LogicException`. Indirect promise adoption cycles also
+reject with a `TypeError`.
 
 #### Removed Is Class
 
@@ -73,6 +74,13 @@ The deprecated `GuzzleHttp\Promise\Is` class was removed. Replace
 `Is::pending()`, `Is::settled()`, `Is::fulfilled()`, and `Is::rejected()` with
 `State::isPending()`, `State::isSettled()`, `State::isFulfilled()`, and
 `State::isRejected()`.
+
+#### Collection Helpers
+
+`Utils::some()` now orders winners by their input position rather than by key,
+and a count of zero fulfills with an empty array without consuming the input.
+Exceptions thrown by `Each` and `EachPromise` callbacks now reject the aggregate
+promise when the task queue runs, instead of only when it is waited on.
 
 2.x to 3.0
 ----------
