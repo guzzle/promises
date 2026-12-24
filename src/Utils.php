@@ -252,6 +252,14 @@ final class Utils
         $results = [];
         $rejections = [];
 
+        if ($count === 0) {
+            $promises = [];
+        } elseif ($count > 1) {
+            $promises = is_array($promises)
+                ? array_values($promises)
+                : self::values($promises);
+        }
+
         $promise = Each::of(
             $promises,
             function (mixed $value, mixed $idx, PromiseInterface $p) use (&$results, $count): void {
@@ -282,6 +290,20 @@ final class Utils
 
         /** @var PromiseInterface<list<TValue>, \Throwable> $promise */
         return $promise;
+    }
+
+    /**
+     * @template T
+     *
+     * @param iterable<array-key, T> $promises
+     *
+     * @return \Generator<int, T>
+     */
+    private static function values(iterable $promises): \Generator
+    {
+        foreach ($promises as $promise) {
+            yield $promise;
+        }
     }
 
     /**

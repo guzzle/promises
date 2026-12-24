@@ -298,6 +298,20 @@ class UtilsTest extends TestCase
         $this->assertSame('fail', $result);
     }
 
+    public function testSomeWithZeroWinnersDoesNotStartLazyWork(): void
+    {
+        $started = false;
+        $items = (static function () use (&$started): \Generator {
+            $started = true;
+            yield 1;
+        })();
+        $result = P\Utils::some(0, $items);
+
+        $this->assertTrue(P\State::isPending($result));
+        $this->assertSame([], $result->wait());
+        $this->assertFalse($started);
+    }
+
     public function testSomeAggregatesSortedArrayWithMax(): void
     {
         $a = new Promise();
@@ -310,6 +324,23 @@ class UtilsTest extends TestCase
         $d->then(function (array $value) use (&$result): void { $result = $value; });
         P\Utils::queue()->run();
         $this->assertSame(['b', 'c'], $result);
+    }
+
+    public function testSomeOrdersWinnersByPositionEvenWhenKeysRepeat(): void
+    {
+        $first = new Promise();
+        $second = new Promise();
+        $keys = P\Utils::some(2, ['z' => $first, 'a' => $second]);
+        $repeated = P\Utils::some(2, (static function () use ($first, $second): \Generator {
+            yield 10 => $first;
+            yield 10 => $second;
+        })());
+
+        $second->resolve('second');
+        $first->resolve('first');
+
+        $this->assertSame(['first', 'second'], $keys->wait());
+        $this->assertSame(['first', 'second'], $repeated->wait());
     }
 
     public function testSomeRejectsWhenTooManyRejections(): void
