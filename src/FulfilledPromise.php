@@ -7,8 +7,8 @@ namespace GuzzleHttp\Promise;
 /**
  * A promise that has been fulfilled.
  *
- * Thenning off of this promise will invoke the onFulfilled callback
- * immediately and ignore other callbacks.
+ * Thenning off of this promise queues the onFulfilled callback on the task
+ * queue and ignores other callbacks.
  *
  * @template TValue = mixed
  * @template TReason = never
