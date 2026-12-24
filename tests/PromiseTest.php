@@ -828,6 +828,94 @@ class PromiseTest extends TestCase
         $this->assertFalse($called3);
     }
 
+    public function testCancelsDeepChainsFromTheRootDown(): void
+    {
+        $depths = [];
+        foreach ([1, 100] as $length) {
+            $calls = 0;
+            $root = $last = new Promise(null, static function () use (&$calls, &$depths, $length): void {
+                ++$calls;
+                $depths[$length] = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+            });
+            for ($i = 0; $i < $length; ++$i) {
+                $last = $last->then();
+            }
+
+            $last->cancel();
+            P\Utils::queue()->run();
+
+            $this->assertSame(1, $calls);
+            $this->assertTrue(P\State::isRejected($root));
+            $this->assertTrue(P\State::isRejected($last));
+        }
+
+        $this->assertSame($depths[1], $depths[100]);
+    }
+
+    public function testCancelsDeepAdoptedChainsIteratively(): void
+    {
+        $depths = [];
+        foreach ([1, 100] as $length) {
+            $calls = 0;
+            $root = $outer = new Promise(null, static function () use (&$calls, &$depths, $length): void {
+                ++$calls;
+                $depths[$length] = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+            });
+            for ($i = 0; $i < $length; ++$i) {
+                $next = new Promise();
+                $next->resolve($outer);
+                $outer = $next;
+            }
+
+            $outer->cancel();
+            P\Utils::queue()->run();
+
+            $this->assertSame(1, $calls);
+            $this->assertTrue(P\State::isRejected($root));
+            $this->assertTrue(P\State::isRejected($outer));
+        }
+
+        $this->assertSame($depths[1], $depths[100]);
+    }
+
+    public function testCancellationThatSettlesThenThrowsRejectsTheChild(): void
+    {
+        $root = new Promise(null, static function () use (&$root): void {
+            $root->resolve('done');
+
+            throw new \RuntimeException('late failure');
+        });
+        $child = $root->then();
+        $child->cancel();
+        P\Utils::queue()->run();
+        $this->assertSame('done', $root->wait());
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('Cannot change a fulfilled promise to rejected');
+        $child->wait();
+    }
+
+    public function testAdoptedCancellationThatSettlesThenThrowsRethrows(): void
+    {
+        $inner = new Promise(null, static function () use (&$inner): void {
+            $inner->resolve('done');
+
+            throw new \RuntimeException('late failure');
+        });
+        $outer = new Promise();
+        $outer->resolve($inner);
+
+        try {
+            $outer->cancel();
+            $this->fail('Expected LogicException');
+        } catch (\LogicException $e) {
+            $this->assertSame('Cannot change a fulfilled promise to rejected', $e->getMessage());
+        }
+
+        $this->assertSame('done', $inner->wait());
+        $this->assertSame('done', $outer->wait());
+    }
+
     public function testIgnoresResultOfHandlerThatCancelsItsPromise(): void
     {
         $this->expectException(CancellationException::class);
@@ -1534,6 +1622,68 @@ class PromiseTest extends TestCase
 
         $this->assertSame(10, $step(0)->wait());
         $this->assertSame($depths[0], $depths[10]);
+    }
+
+    public function testEarlySettlementKeepsTheSharedWaitHistory(): void
+    {
+        $order = [];
+        $root = $middle = new Promise(static function () use (&$root, &$order): void {
+            $order[] = 'root';
+            $root->resolve('root');
+        });
+        for ($i = 0; $i < 260; ++$i) {
+            $middle = $middle->then();
+        }
+        $first = $middle->then();
+        $second = $middle->then();
+        $first->resolve('first');
+        $pending = new Promise(static function () use (&$pending, &$order): void {
+            $order[] = 'middle';
+            $pending->resolve('middle');
+        });
+        $middle->resolve($pending);
+
+        $this->assertSame('middle', $second->wait());
+        $this->assertSame(['root', 'middle'], $order);
+        $this->assertSame('first', $first->wait());
+    }
+
+    /**
+     * @dataProvider deepChainOperations
+     */
+    public function testDeepChainsReleaseTheirParents(string $operation): void
+    {
+        $result = null;
+        $reference = (static function () use ($operation, &$result): \WeakReference {
+            $root = $last = new Promise();
+            $reference = \WeakReference::create($root);
+            $increment = static fn (int $value): int => $value + 1;
+            for ($i = 0; $i < 20000; ++$i) {
+                $last = $last->then($increment);
+            }
+
+            if ($operation === 'abandon') {
+                return $reference;
+            }
+            $root->resolve(0);
+            if ($operation === 'drain') {
+                P\Utils::queue()->run();
+            }
+            $result = $last->wait();
+
+            return $reference;
+        })();
+
+        gc_collect_cycles();
+        $this->assertNull($reference->get());
+        if ($operation !== 'abandon') {
+            $this->assertSame(20000, $result);
+        }
+    }
+
+    public static function deepChainOperations(): array
+    {
+        return [['wait'], ['drain'], ['abandon']];
     }
 
     public function testOtherwiseIsSugarForRejections(): void

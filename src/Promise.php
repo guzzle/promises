@@ -20,13 +20,15 @@ class Promise implements PromiseInterface
 {
     use NonSerializableTrait;
 
+    private const WAIT_LIST_BATCH_SIZE = 16;
+
     /** @var self::PENDING|self::FULFILLED|self::REJECTED */
     private string $state = self::PENDING;
 
     /** @var TValue|TReason|PromiseInterface<TValue, TReason>|null */
     private $result;
 
-    /** @var (callable(): void)|null */
+    /** @var Promise<mixed, mixed>|(callable(): void)|null */
     private $cancelFn;
 
     /**
@@ -39,7 +41,7 @@ class Promise implements PromiseInterface
     /** @var (callable(bool): void)|null */
     private $waitFn;
 
-    /** @var list<Promise<mixed, mixed>>|null */
+    /** @var list<Promise<mixed, mixed>|PromiseBatch>|null */
     private ?array $waitList = null;
 
     /** @var list<array{0: Promise<mixed, mixed>, 1: callable|null, 2: callable|null, 3?: true}>|null */
@@ -73,10 +75,25 @@ class Promise implements PromiseInterface
         ?callable $onRejected = null
     ): PromiseInterface {
         if ($this->state === self::PENDING) {
-            $p = new Promise(null, [$this, 'cancel']);
+            $p = new Promise();
+            $p->cancelFn = $this::class === self::class ? $this : [$this, 'cancel'];
             $this->handlers[] = [$p, $onFulfilled, $onRejected];
-            $p->waitList = $this->waitList;
-            $p->waitList[] = $this;
+            $list = $this->waitList ?? [];
+            $list[] = $this;
+            if (isset($list[self::WAIT_LIST_BATCH_SIZE - 1])) {
+                // Share full batches to bound wait-list copying and teardown
+                // depth. Larger batches always precede smaller ones.
+                $level = 0;
+                while (($start = count($list) - self::WAIT_LIST_BATCH_SIZE) >= 0) {
+                    $first = $list[$start];
+                    if (($first instanceof PromiseBatch ? $first->level : 0) !== $level) {
+                        break;
+                    }
+                    $items = array_splice($list, $start);
+                    $list[] = new PromiseBatch(++$level, $items);
+                }
+            }
+            $p->waitList = $list;
 
             return $p;
         }
@@ -162,42 +179,67 @@ class Promise implements PromiseInterface
 
     public function cancel(): void
     {
-        if ($this->state !== self::PENDING) {
-            return;
-        }
-
-        $this->waitFn = $this->waitList = null;
-
-        $adopted = $this->adopted;
-
-        if ($this->cancelFn) {
-            $fn = $this->cancelFn;
-            $this->cancelFn = null;
-            try {
-                $fn();
-            } catch (\Throwable $e) {
-                if ($adopted === null) {
-                    $this->reject($e);
-                } else {
-                    $this->failAdoption($adopted, $e);
+        // Walk internal cancellation links iteratively so deep chains do not
+        // recurse or capture the entire chain in every cancellation exception.
+        $promise = $this;
+        /** @var list<array{0: self<mixed, mixed>, 1: object|null}> $chain */
+        $chain = [];
+        $failure = null;
+        while ($promise->state === self::PENDING) {
+            $promise->waitFn = $promise->waitList = null;
+            $adopted = $promise->adopted;
+            $fn = $promise->cancelFn;
+            $promise->cancelFn = null;
+            if ($fn instanceof self && $fn::class === self::class) {
+                $chain[] = [$promise, $adopted];
+                $promise = $fn;
+                continue;
+            }
+            if ($fn !== null) {
+                try {
+                    $fn();
+                } catch (\Throwable $e) {
+                    $failure = $e;
                 }
             }
+            $chain[] = [$promise, $adopted];
+            break;
         }
 
-        // A promise still locked to the thenable it forwarded the cancellation
-        // to follows the outcome that produced, and is otherwise unlocked for
-        // the rejection below to take effect.
-        if ($adopted !== null && $this->adopted === $adopted) {
-            $this->adopted = null;
-            if ($adopted instanceof self && $adopted->state !== self::PENDING) {
-                $this->settleWith($adopted->state, $adopted->result);
+        while ($chain) {
+            [$promise, $adopted] = array_pop($chain);
+            try {
+                if ($failure !== null) {
+                    $currentFailure = $failure;
+                    $failure = null;
+                    if ($adopted === null) {
+                        $promise->reject($currentFailure);
+                    } else {
+                        $promise->failAdoption($adopted, $currentFailure);
+                    }
+                }
+
+                // A promise still locked to the thenable it forwarded the
+                // cancellation to follows the outcome that produced, and is
+                // otherwise unlocked for the rejection below to take effect.
+                if ($adopted !== null && $promise->adopted === $adopted) {
+                    $promise->adopted = null;
+                    if ($adopted instanceof self && $adopted->state !== self::PENDING) {
+                        $promise->settleWith($adopted->state, $adopted->result);
+                    }
+                }
+
+                // Reject the promise only if it wasn't rejected in a then callback.
+                if ($promise->state === self::PENDING) {
+                    $promise->reject(new CancellationException('Promise has been cancelled'));
+                }
+            } catch (\Throwable $e) {
+                $failure = $e;
             }
         }
 
-        // Reject the promise only if it wasn't rejected in a then callback.
-        /** @psalm-suppress RedundantCondition */
-        if ($this->state === self::PENDING) {
-            $this->reject(new CancellationException('Promise has been cancelled'));
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
@@ -318,7 +360,11 @@ class Promise implements PromiseInterface
         // cancel functions no longer apply; waiting and cancellation are
         // forwarded to the adopted thenable instead, cancellation at most once.
         $this->waitFn = $this->waitList = null;
-        $this->cancelFn = method_exists($thenable, 'cancel') ? [$thenable, 'cancel'] : null;
+        if ($thenable instanceof self && $thenable::class === self::class) {
+            $this->cancelFn = $thenable;
+        } else {
+            $this->cancelFn = method_exists($thenable, 'cancel') ? [$thenable, 'cancel'] : null;
+        }
 
         if ($thenable instanceof self) {
             // A marker entry among the adopted promise's handlers settles this
@@ -479,7 +525,9 @@ class Promise implements PromiseInterface
             if ($this->waitFn) {
                 $this->invokeWaitFn();
             } elseif ($this->waitList) {
-                $this->invokeWaitList();
+                $waitList = $this->waitList;
+                $this->waitList = null;
+                self::invokeWaitList($waitList);
             } else {
                 // If there's no wait function, then reject the promise.
                 $this->reject('Cannot wait on a promise that has '
@@ -517,12 +565,17 @@ class Promise implements PromiseInterface
         }
     }
 
-    private function invokeWaitList(): void
+    /**
+     * @param list<Promise<mixed, mixed>|PromiseBatch> $waitList
+     */
+    private static function invokeWaitList(array $waitList): void
     {
-        $waitList = $this->waitList;
-        $this->waitList = null;
-
         foreach ($waitList as $result) {
+            if ($result instanceof PromiseBatch) {
+                self::invokeWaitList($result->items);
+                continue;
+            }
+
             $result->waitIfPending();
         }
     }

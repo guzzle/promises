@@ -7,6 +7,7 @@ namespace GuzzleHttp\Promise\Tests;
 use GuzzleHttp\Promise\Coroutine;
 use GuzzleHttp\Promise\EachPromise;
 use GuzzleHttp\Promise\Promise;
+use GuzzleHttp\Promise\PromiseBatch;
 use GuzzleHttp\Promise\TaskQueue;
 use PHPUnit\Framework\TestCase;
 
@@ -41,6 +42,7 @@ class NonSerializableTraitTest extends TestCase
     {
         return [
             'promise' => [new Promise(), Promise::class],
+            'promise-batch' => [new PromiseBatch(1, [new Promise()]), PromiseBatch::class],
             'task-queue' => [new TaskQueue(false), TaskQueue::class],
             'coroutine' => [new Coroutine(static function (): \Generator {
                 yield new Promise();
@@ -53,6 +55,7 @@ class NonSerializableTraitTest extends TestCase
     {
         return [
             'promise' => [Promise::class],
+            'promise-batch' => [PromiseBatch::class],
             'task-queue' => [TaskQueue::class],
             'coroutine' => [Coroutine::class],
             'each-promise' => [EachPromise::class],

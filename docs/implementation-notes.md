@@ -37,6 +37,12 @@ var_dump($p->wait()); // int(1000)
 When a promise is fulfilled or rejected with a non-promise value, it queues its
 handlers, which deliver the value or reason down the chain without recursion.
 
+Each child keeps the wait order it inherited when it was created, even if a
+promise in the middle settles early. Long wait lists are grouped into shared
+immutable batches so chaining does not copy every ancestor and waiting or
+dropping a long chain takes logarithmic stack depth. Cancelling a chain of
+promises walks internal cancellation links iteratively from the root down.
+
 When a promise is resolved with another promise, the original promise stays
 pending and registers itself among the handlers of the new promise. When the new
 promise is eventually settled, it settles the original promise the same way, and
