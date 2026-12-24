@@ -171,6 +171,86 @@ class EachPromiseTest extends TestCase
         $this->assertSame(['a'], $consumed);
     }
 
+    /**
+     * @dataProvider callbackFailures
+     */
+    public function testQueuedCallbackFailureRejectsTheAggregate(mixed $first): void
+    {
+        $error = new \RuntimeException('callback failed');
+        $fail = static function () use ($error): void {
+            throw $error;
+        };
+        $aggregate = (new EachPromise([$first, 2], [
+            'rejected' => $fail,
+            'fulfilled' => $fail,
+        ]))->promise();
+        $observed = null;
+        $aggregate->otherwise(static function ($reason) use (&$observed): void {
+            $observed = $reason;
+        });
+
+        P\Utils::queue()->run();
+        $this->assertSame($error, $observed);
+    }
+
+    public static function callbackFailures(): array
+    {
+        return ['fulfilled' => [1], 'rejected' => [new RejectedPromise('failed')]];
+    }
+
+    public function testCallbackFailureAfterEarlyResolutionKeepsTheOutcome(): void
+    {
+        $pending = new Promise();
+        $aggregate = (new EachPromise([1, 2], [
+            'fulfilled' => static function ($value, $key, Promise $aggregate) use ($pending): void {
+                $aggregate->resolve($pending);
+
+                throw new \RuntimeException('late callback failure');
+            },
+        ]))->promise();
+
+        P\Utils::queue()->run();
+        $pending->resolve('kept');
+
+        $this->assertSame('kept', $aggregate->wait());
+    }
+
+    public function testRefillFailureReachesTheAggregateWhenTheQueueRuns(): void
+    {
+        $error = new \RuntimeException('concurrency failed');
+        $calls = 0;
+        $aggregate = (new EachPromise([1, 2], [
+            'concurrency' => static function () use (&$calls, $error): int {
+                if (++$calls === 2) {
+                    throw $error;
+                }
+
+                return 1;
+            },
+        ]))->promise();
+
+        P\Utils::queue()->run();
+        $this->assertTrue(P\State::isRejected($aggregate));
+        $this->expectExceptionObject($error);
+        $aggregate->wait();
+    }
+
+    public function testIteratorFailureAfterEarlySettlementKeepsTheResult(): void
+    {
+        $items = static function (): \Generator {
+            yield 1;
+            P\Utils::queue()->run();
+            throw new \RuntimeException('late failure');
+        };
+        $each = new EachPromise($items(), [
+            'fulfilled' => static function ($value, $key, Promise $aggregate): void {
+                $aggregate->resolve('done');
+            },
+        ]);
+
+        $this->assertSame('done', $each->promise()->wait());
+    }
+
     public function testLimitsPendingPromises(): void
     {
         $pending = [new Promise(), new Promise(), new Promise(), new Promise()];
@@ -226,6 +306,122 @@ class EachPromiseTest extends TestCase
         $this->assertTrue(P\State::isFulfilled($p));
         $this->assertSame([0, 1, 1, 1], $calls);
         $this->assertFalse($promises->valid());
+    }
+
+    public function testShrinkingWindowDoesNotSkipTheNextItem(): void
+    {
+        $limit = 2;
+        $seen = [];
+        $each = new EachPromise([1, 2, 3], [
+            'concurrency' => static function () use (&$limit): int {
+                return $limit;
+            },
+            'fulfilled' => static function ($value) use (&$seen, &$limit): void {
+                $seen[] = $value;
+                $limit = 1;
+            },
+        ]);
+
+        $each->promise()->wait();
+        $this->assertSame([1, 2, 3], $seen);
+    }
+
+    public function testPausedWindowDoesNotStartAnotherRequestDuringANestedDrain(): void
+    {
+        $started = $seen = [];
+        $items = (static function () use (&$started): \Generator {
+            foreach ([1, 2, 3] as $item) {
+                $started[] = $item;
+                yield $item;
+            }
+        })();
+        $aggregate = P\Each::ofLimit($items, static function (int $pending): int {
+            if ($pending) {
+                P\Utils::queue()->run();
+
+                return 0;
+            }
+
+            return 2;
+        }, static function ($item) use (&$seen): void {
+            $seen[] = $item;
+        });
+
+        P\Utils::queue()->run();
+        $this->assertSame([1, 2], $started);
+        $aggregate->wait();
+        $this->assertSame([1, 2, 3], $seen);
+    }
+
+    public function testProcessesItemsAppendedAfterIteratorExhaustion(): void
+    {
+        $items = new class(['/']) extends \ArrayIterator {
+            private bool $ended = false;
+
+            public function next(): void
+            {
+                // Stay on an item appended after the end was reached.
+                if (!$this->ended || !$this->valid()) {
+                    parent::next();
+                }
+                $this->ended = !$this->valid();
+            }
+        };
+
+        $seen = [];
+        $aggregate = P\Each::ofLimit($items, 3, static function (string $path) use ($items, &$seen): void {
+            $seen[] = $path;
+            if ($path === '/') {
+                $items->append('/a');
+                $items->append('/b');
+            } elseif ($path === '/a') {
+                $items->append('/c');
+            }
+        });
+
+        P\Utils::queue()->run();
+        $this->assertTrue(P\State::isFulfilled($aggregate));
+        $this->assertSame(['/', '/a', '/b', '/c'], $seen);
+    }
+
+    public function testCurrentWaitingOnAnEarlierPromiseDeliversAllItems(): void
+    {
+        $first = $this->createSelfResolvingPromise(1);
+        $items = new class([$first, 2, 3]) extends \ArrayIterator {
+            public function current(): mixed
+            {
+                $item = parent::current();
+                if ($item === 2) {
+                    $this[0]->wait();
+                }
+
+                return $item;
+            }
+        };
+
+        $this->assertSame([1, 2, 3], P\Utils::all($items)->wait());
+    }
+
+    public function testChildCompletedInsideThenIsNotAddedBackToThePool(): void
+    {
+        $promise = new class extends NotPromiseInstance {
+            public function then(?callable $res = null, ?callable $rej = null): P\PromiseInterface
+            {
+                $child = parent::then($res, $rej);
+                P\Utils::queue()->run();
+
+                return $child;
+            }
+        };
+        $promise->resolve(1);
+        $seen = [];
+        $aggregate = P\Each::ofLimit([$promise, 2], 1, static function ($item) use (&$seen): void {
+            $seen[] = $item;
+        });
+
+        P\Utils::queue()->run();
+        $this->assertTrue(P\State::isFulfilled($aggregate));
+        $this->assertSame([1, 2], $seen);
     }
 
     public function testClearsReferencesWhenResolved(): void
