@@ -1477,6 +1477,28 @@ class PromiseTest extends TestCase
         }
     }
 
+    public function testRejectsWithTypeErrorWhenIndirectlyAdoptedInACycle(): void
+    {
+        $a = new Promise();
+        $b = new Promise();
+        $c = new Promise();
+        $a->resolve($b);
+        $b->resolve($c);
+        $c->resolve($a);
+
+        $this->assertTrue(P\State::isRejected($c));
+
+        try {
+            $a->wait();
+            $this->fail('Expected TypeError');
+        } catch (\TypeError $e) {
+            $this->assertSame('Cannot fulfill a promise with a promise that adopts it', $e->getMessage());
+        }
+
+        $this->assertTrue(P\State::isRejected($a));
+        $this->assertTrue(P\State::isRejected($b));
+    }
+
     public function testDoesNotBlowStackWhenWaitingOnNestedThens(): void
     {
         $inner = new Promise(function () use (&$inner): void {

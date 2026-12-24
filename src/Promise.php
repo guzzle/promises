@@ -299,6 +299,20 @@ class Promise implements PromiseInterface
             return;
         }
 
+        // Only a promise with handlers can be adopted by another.
+        $cursor = $this->handlers ? $thenable : null;
+        while ($cursor instanceof self) {
+            if ($cursor === $this) {
+                $this->settleWith(
+                    self::REJECTED,
+                    new \TypeError('Cannot fulfill a promise with a promise that adopts it')
+                );
+
+                return;
+            }
+            $cursor = $cursor->adopted;
+        }
+
         $this->adopted = $thenable;
         // The resolver has committed to the thenable, so the original wait and
         // cancel functions no longer apply; waiting and cancellation are
