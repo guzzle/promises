@@ -1,7 +1,7 @@
 # CHANGELOG
 
 
-## 3.2.1 - Upcoming
+## 3.2.1 - 2026-12-25
 
 ### Fixed
 
