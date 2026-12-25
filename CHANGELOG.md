@@ -8,7 +8,14 @@
 - Changed `EachPromise` to reject as soon as a callback throws
 
 
-## 3.2.1 - Upcoming
+## 3.2.2 - Upcoming
+
+### Fixed
+
+- Fixed `Each::ofLimitAll()` throwing when a second promise is rejected
+
+
+## 3.2.1 - 2026-12-25
 
 ### Fixed
 

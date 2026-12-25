@@ -111,7 +111,9 @@ final class Each
             $concurrency,
             $onFulfilled,
             function ($reason, $idx, PromiseInterface $aggregate): void {
-                $aggregate->reject($reason);
+                if (State::isPending($aggregate)) {
+                    $aggregate->reject($reason);
+                }
             }
         );
     }
