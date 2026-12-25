@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## 2.6.4 - Upcoming
+
+### Fixed
+
+- Fixed `Each::ofLimitAll()` throwing when a second promise is rejected
+
+
 ## 2.6.3 - 2026-12-25
 
 ### Fixed

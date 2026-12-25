@@ -33,4 +33,17 @@ class EachTest extends TestCase
         $result = P\Utils::inspect($aggregate);
         $this->assertSame('b', $result['reason']);
     }
+
+    public function testEachLimitAllWaitThrowsTheFirstFailure(): void
+    {
+        $a = new Promise();
+        $b = new Promise();
+        $aggregate = P\Each::ofLimitAll([$a, $b], 2);
+        $b->reject(new \UnexpectedValueException('b'));
+        $a->reject(new \RuntimeException('a'));
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('b');
+        $aggregate->wait();
+    }
 }
