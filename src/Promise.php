@@ -40,7 +40,8 @@ class Promise implements PromiseInterface
         ?callable $onRejected = null
     ): PromiseInterface {
         if ($this->state === self::PENDING) {
-            $p = new Promise(null, [$this, 'cancel']);
+            $p = new Promise();
+            $p->cancelFn = get_class($this) === self::class ? $this : [$this, 'cancel'];
             $this->handlers[] = [$p, $onFulfilled, $onRejected];
             $p->waitList = isset($this->waitList[self::WAIT_LIST_LIMIT - 1]) ? $this->nestWaitList() : $this->waitList;
             $p->waitList[] = $this;
@@ -90,26 +91,49 @@ class Promise implements PromiseInterface
 
     public function cancel(): void
     {
-        if ($this->state !== self::PENDING) {
-            return;
+        // Recursing would retain a quadratic number of trace frames.
+        $promise = $this;
+        $chain = [];
+        $failure = null;
+        try {
+            while ($promise->state === self::PENDING) {
+                $promise->waitFn = $promise->waitList = null;
+                $fn = $promise->cancelFn;
+                $promise->cancelFn = null;
+                $chain[] = $promise;
+                if ($fn instanceof self && get_class($fn) === self::class) {
+                    $promise = $fn;
+                    continue;
+                }
+                if ($fn) {
+                    $fn();
+                }
+                break;
+            }
+        } catch (\Throwable $e) {
+            $failure = $e;
         }
 
-        $this->waitFn = $this->waitList = null;
-
-        if ($this->cancelFn) {
-            $fn = $this->cancelFn;
-            $this->cancelFn = null;
+        while ($chain) {
+            $promise = array_pop($chain);
             try {
-                $fn();
+                if ($failure !== null) {
+                    $reason = $failure;
+                    $failure = null;
+                    $promise->reject($reason);
+                }
+
+                // Reject the promise only if it wasn't rejected in a then callback.
+                if ($promise->state === self::PENDING) {
+                    $promise->reject(new CancellationException('Promise has been cancelled'));
+                }
             } catch (\Throwable $e) {
-                $this->reject($e);
+                $failure = $e;
             }
         }
 
-        // Reject the promise only if it wasn't rejected in a then callback.
-        /** @psalm-suppress RedundantCondition */
-        if ($this->state === self::PENDING) {
-            $this->reject(new CancellationException('Promise has been cancelled'));
+        if ($failure !== null) {
+            throw $failure;
         }
     }
 
