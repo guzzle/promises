@@ -252,8 +252,12 @@ final class Utils
         $results = [];
         $rejections = [];
 
+        if ($count === 0) {
+            $promises = [];
+        }
+
         $promise = Each::of(
-            $promises,
+            $count > 1 ? self::keyByPosition($promises) : $promises,
             function ($value, $idx, PromiseInterface $p) use (&$results, $count): void {
                 if (State::isSettled($p)) {
                     return;
@@ -381,5 +385,58 @@ final class Utils
         }
 
         return false;
+    }
+
+    /**
+     * @param iterable<mixed> $promises
+     *
+     * @return \Iterator<int, PromiseInterface<mixed, mixed>>
+     */
+    private static function keyByPosition(iterable $promises): \Iterator
+    {
+        // An IteratorIterator or generator can miss items added to the input.
+        return new class(Create::iterFor($promises)) implements \Iterator {
+            private \Iterator $inner;
+
+            private int $key = 0;
+
+            private int $position = 0;
+
+            public function __construct(\Iterator $inner)
+            {
+                $this->inner = $inner;
+            }
+
+            public function current(): PromiseInterface
+            {
+                // Reading the item can run code that advances the iterator.
+                $position = $this->position;
+                $promise = Create::promiseFor($this->inner->current());
+                $this->key = $position;
+
+                return $promise;
+            }
+
+            public function key(): int
+            {
+                return $this->key;
+            }
+
+            public function next(): void
+            {
+                ++$this->position;
+                $this->inner->next();
+            }
+
+            public function rewind(): void
+            {
+                $this->inner->rewind();
+            }
+
+            public function valid(): bool
+            {
+                return (bool) $this->inner->valid();
+            }
+        };
     }
 }
