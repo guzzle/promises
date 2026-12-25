@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace GuzzleHttp\Promise\Tests;
 
+use GuzzleHttp\Promise\CancellationException;
 use GuzzleHttp\Promise\Coroutine;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\Promise;
@@ -109,6 +110,45 @@ class CoroutineTest extends TestCase
 
         $this->assertTrue($called);
         $this->assertSame(PromiseInterface::REJECTED, $promise->getState());
+    }
+
+    public function testCancelsCurrentPromiseOnce(): void
+    {
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->method('then')->willReturnSelf();
+        $promise->expects($this->once())->method('cancel');
+        $coroutine = Coroutine::of(function () use ($promise): \Generator {
+            yield $promise;
+        });
+
+        $coroutine->cancel();
+
+        $this->assertSame(PromiseInterface::REJECTED, $coroutine->getState());
+
+        $this->expectException(CancellationException::class);
+
+        $coroutine->wait();
+    }
+
+    public function testCancelsPromiseYieldedDuringCancellation(): void
+    {
+        $promise = new Promise(null, function () use (&$promise): void {
+            $promise->reject('cancelled');
+            Utils::queue()->run();
+        });
+        $next = new Promise();
+        $coroutine = Coroutine::of(function () use ($promise, $next): \Generator {
+            try {
+                yield $promise;
+            } catch (\Exception $e) {
+                yield $next;
+            }
+        });
+
+        $coroutine->cancel();
+
+        $this->assertSame(PromiseInterface::REJECTED, $next->getState());
+        $this->assertSame(PromiseInterface::REJECTED, $coroutine->getState());
     }
 
     public function testCurrentPromiseIsResetToNullAfterFulfilledCoroutine(): void
