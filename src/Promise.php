@@ -13,6 +13,8 @@ namespace GuzzleHttp\Promise;
  */
 class Promise implements PromiseInterface
 {
+    private const WAIT_LIST_LIMIT = 32;
+
     private $state = self::PENDING;
     private $result;
     private $cancelFn;
@@ -40,7 +42,7 @@ class Promise implements PromiseInterface
         if ($this->state === self::PENDING) {
             $p = new Promise(null, [$this, 'cancel']);
             $this->handlers[] = [$p, $onFulfilled, $onRejected];
-            $p->waitList = $this->waitList;
+            $p->waitList = isset($this->waitList[self::WAIT_LIST_LIMIT - 1]) ? $this->nestWaitList() : $this->waitList;
             $p->waitList[] = $this;
 
             return $p;
@@ -252,6 +254,35 @@ class Promise implements PromiseInterface
         }
     }
 
+    private function nestWaitList(): array
+    {
+        $waitList = $this->waitList;
+        $lists = [];
+        if (is_array($waitList[0])) {
+            $lists = $waitList[0];
+            // array_shift() could run a destructor with the list in its stack trace.
+            $waitList = array_slice($waitList, 1);
+        }
+        if (isset($lists[self::WAIT_LIST_LIMIT - 1])) {
+            $lists = [$lists];
+        }
+        // Full lists are grouped because PHP frees nested arrays recursively.
+        $lists[] = $waitList;
+
+        return [$lists];
+    }
+
+    private function flattenWaitList(): array
+    {
+        $levels = [[array_slice($this->waitList, 1)]];
+        for ($lists = $this->waitList[0]; is_array($lists[0][0]); $lists = $lists[0]) {
+            $levels[] = array_slice($lists, 1);
+        }
+        $levels[] = $lists;
+
+        return array_merge(...array_merge(...array_reverse($levels)));
+    }
+
     private function waitIfPending(): void
     {
         if ($this->state !== self::PENDING) {
@@ -297,7 +328,7 @@ class Promise implements PromiseInterface
 
     private function invokeWaitList(): void
     {
-        $waitList = $this->waitList;
+        $waitList = is_array($this->waitList[0]) ? $this->flattenWaitList() : $this->waitList;
         $this->waitList = null;
 
         foreach ($waitList as $result) {

@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## 2.6.3 - Upcoming
+
+### Fixed
+
+- Fixed quadratic memory use of chains of pending promises
+
+
 ## 2.6.2 - 2026-11-21
 
 ### Fixed
