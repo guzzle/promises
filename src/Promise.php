@@ -49,15 +49,12 @@ class Promise implements PromiseInterface
             return $p;
         }
 
-        // Return a fulfilled promise and immediately invoke any callbacks.
         if ($this->state === self::FULFILLED) {
             $promise = Create::promiseFor($this->result);
 
             return $onFulfilled ? $promise->then($onFulfilled) : $promise;
         }
 
-        // It's either cancelled or rejected, so return a rejected promise
-        // and immediately invoke any callbacks.
         $rejection = Create::rejectionFor($this->result);
 
         return $onRejected ? $rejection->then(null, $onRejected) : $rejection;
