@@ -17,6 +17,16 @@
 - Removed `Is` in favor of `State`
 
 
+## 3.2.1 - Upcoming
+
+### Fixed
+
+- Fixed quadratic memory use of chains of pending promises
+- Fixed `EachPromise` skipping an item when its concurrency limit drops
+- Fixed `EachPromise` throwing when settled while its iterator advances
+- Fixed quadratic memory use when cancelling chains of promises
+
+
 ## 3.2.0 - 2026-11-21
 
 ### Changed

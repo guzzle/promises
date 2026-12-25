@@ -20,7 +20,7 @@ composer require guzzlehttp/promises
 | Version | Status       | PHP Version  |
 |---------|--------------|--------------|
 | 4.0     | Experimental | >=8.0,<8.7   |
-| 3.2     | Latest       | >=7.4,<8.7   |
+| 3.3     | Latest       | >=7.4,<8.7   |
 | 2.6     | Maintenance  | >=7.2.5,<8.7 |
 | 1.5     | End of Life  | >=5.5,<8.3   |
 

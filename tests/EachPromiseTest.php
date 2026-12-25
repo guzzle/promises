@@ -228,6 +228,24 @@ class EachPromiseTest extends TestCase
         $this->assertFalse($promises->valid());
     }
 
+    public function testShrinkingWindowDoesNotSkipTheNextItem(): void
+    {
+        $limit = 2;
+        $seen = [];
+        $each = new EachPromise([1, 2, 3], [
+            'concurrency' => static function () use (&$limit): int {
+                return $limit;
+            },
+            'fulfilled' => static function (int $value) use (&$seen, &$limit): void {
+                $seen[] = $value;
+                $limit = 1;
+            },
+        ]);
+
+        $each->promise()->wait();
+        $this->assertSame([1, 2, 3], $seen);
+    }
+
     public function testClearsReferencesWhenResolved(): void
     {
         $called = false;
@@ -634,6 +652,73 @@ class EachPromiseTest extends TestCase
         }
 
         $this->assertFalse($waited);
+    }
+
+    public function testIteratorFailureAfterEarlySettlementKeepsTheResult(): void
+    {
+        $iterator = (static function (): \Generator {
+            yield 1;
+            P\Utils::queue()->run();
+            throw new \RuntimeException('late failure');
+        })();
+
+        $each = new EachPromise($iterator, [
+            'fulfilled' => static function (int $value, int $key, Promise $aggregate): void {
+                $aggregate->resolve('done');
+            },
+        ]);
+
+        $this->assertSame('done', $each->promise()->wait());
+    }
+
+    public function testKeepsTheResultWhenSettledWhileTheIteratorAdvances(): void
+    {
+        $inFlight = new Promise();
+
+        $iterator = (static function () use ($inFlight): \Generator {
+            yield new FulfilledPromise('a');
+            yield $inFlight;
+            $inFlight->resolve('b');
+            P\Utils::queue()->run();
+            yield 'c';
+        })();
+
+        $each = new EachPromise($iterator, [
+            'concurrency' => 2,
+            'fulfilled' => static function (string $value, int $key, Promise $aggregate): void {
+                if ($value === 'b') {
+                    $aggregate->resolve('done');
+                }
+            },
+        ]);
+
+        $this->assertSame('done', $each->promise()->wait());
+    }
+
+    public function testAdmitsNothingAfterTheAggregateSettlesWhileTheIteratorAdvances(): void
+    {
+        $produced = [];
+        $pending = new Promise();
+
+        $iterator = (static function () use (&$produced): \Generator {
+            foreach (['a', 'b', 'c', 'd'] as $value) {
+                $produced[] = $value;
+                yield $value;
+                P\Utils::queue()->run();
+            }
+        })();
+
+        $each = new EachPromise($iterator, [
+            'fulfilled' => static function (string $value, int $key, Promise $aggregate) use ($pending): void {
+                $aggregate->resolve($pending);
+            },
+        ]);
+
+        $aggregate = $each->promise();
+        $pending->resolve('done');
+
+        $this->assertSame('done', $aggregate->wait());
+        $this->assertSame(['a', 'b'], $produced);
     }
 
     public function testAdmitsNothingAfterTheConcurrencyCallableSettlesTheAggregate(): void

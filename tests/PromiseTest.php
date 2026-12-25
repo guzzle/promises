@@ -737,6 +737,39 @@ class PromiseTest extends TestCase
         $this->assertTrue(P\State::isRejected($p2));
     }
 
+    public function testKeepsWaitListsShortInChainOfPromises(): void
+    {
+        $longest = 0;
+        $p = new Promise();
+        for ($i = 0; $i < 2100; ++$i) {
+            $p = $p->then();
+            $waitList = PropertyHelper::get($p, 'waitList');
+            $longest = max($longest, count($waitList), is_array($waitList[0]) ? count($waitList[0]) : 0);
+        }
+
+        $this->assertSame(32, $longest);
+    }
+
+    public function testWaitsOnEveryPromiseInChainOfPromises(): void
+    {
+        $waited = $inner = [];
+        $chain = [$p = new Promise()];
+        for ($i = 0; $i < 2000; ++$i) {
+            $chain[] = $p = $p->then();
+        }
+        array_pop($chain);
+        foreach ($chain as $i => $promise) {
+            $inner[$i] = new Promise(function () use (&$waited, &$inner, $i): void {
+                $waited[] = $i;
+                $inner[$i]->resolve($i);
+            });
+            $promise->resolve($inner[$i]);
+        }
+
+        $this->assertSame(1999, $p->wait());
+        $this->assertSame(range(0, 1999), $waited);
+    }
+
     public function testCannotCancelNonPending(): void
     {
         $p = new Promise();
@@ -828,6 +861,41 @@ class PromiseTest extends TestCase
         $this->assertFalse($called3);
     }
 
+    public function testCancelsParentThatOverridesCancel(): void
+    {
+        $p1 = new class extends Promise {
+            public $cancelled = false;
+
+            public function cancel(): void
+            {
+                $this->cancelled = true;
+                parent::cancel();
+            }
+        };
+        $p2 = $p1->then();
+        $p2->cancel();
+        $this->assertTrue($p1->cancelled);
+        $this->assertTrue(P\State::isRejected($p1));
+        $this->assertTrue(P\State::isRejected($p2));
+    }
+
+    public function testDoesNotGrowStackWhenCancellingChainOfPromises(): void
+    {
+        $depths = [];
+        foreach ([1, 100] as $length) {
+            $p = new Promise(null, function () use (&$depths): void {
+                $depths[] = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+            });
+            for ($i = 0; $i < $length; ++$i) {
+                $p = $p->then();
+            }
+            $p->cancel();
+        }
+
+        $this->assertCount(2, $depths);
+        $this->assertSame($depths[0], $depths[1]);
+    }
+
     public function testIgnoresResultOfHandlerThatCancelsItsPromise(): void
     {
         $this->expectException(CancellationException::class);
@@ -872,6 +940,35 @@ class PromiseTest extends TestCase
         } catch (\Exception $e) {
             $this->assertSame('e', $e->getMessage());
         }
+    }
+
+    public function testRejectsChildWhenCancelFunctionThrowsAfterSettling(): void
+    {
+        $p1 = new Promise(null, function () use (&$p1): void {
+            $p1->resolve('foo');
+            throw new \Exception('e');
+        });
+        $p2 = $p1->then();
+        $p2->cancel();
+        $this->assertSame('foo', $p1->wait());
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('Cannot change a fulfilled promise to rejected');
+
+        $p2->wait();
+    }
+
+    public function testThrowsWhenCancelFunctionThrowsAfterSettling(): void
+    {
+        $p = new Promise(null, function () use (&$p): void {
+            $p->resolve('foo');
+            throw new \Exception('e');
+        });
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('Cannot change a fulfilled promise to rejected');
+
+        $p->cancel();
     }
 
     public function testCreatesPromiseWhenFulfilledAfterThen(): void
