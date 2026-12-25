@@ -356,6 +356,144 @@ class EachPromiseTest extends TestCase
         $this->assertSame('Failure', $e->getMessage());
     }
 
+    /**
+     * @dataProvider callbackFailureProvider
+     *
+     * @param mixed $first
+     */
+    public function testQueuedCallbackFailureRejectsTheAggregate($first): void
+    {
+        $error = new \RuntimeException('callback failed');
+        $fail = static function () use ($error): void {
+            throw $error;
+        };
+        $aggregate = (new EachPromise([$first], [
+            'fulfilled' => $fail,
+            'rejected' => $fail,
+        ]))->promise();
+        $observed = null;
+        $aggregate->otherwise(static function (\RuntimeException $reason) use (&$observed): void {
+            $observed = $reason;
+        });
+
+        P\Utils::queue()->run();
+        $this->assertSame($error, $observed);
+    }
+
+    public static function callbackFailureProvider(): array
+    {
+        return ['fulfilled' => [1], 'rejected' => [new RejectedPromise('failed')]];
+    }
+
+    public function testWaitThrowsTheFirstCallbackFailure(): void
+    {
+        // The callback for b is queued first: a only settles when waited on.
+        $each = new EachPromise([$this->createSelfResolvingPromise('a'), 'b'], [
+            'fulfilled' => static function (string $value): void {
+                throw new \RuntimeException('failed for '.$value);
+            },
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('failed for b');
+        $each->promise()->wait();
+    }
+
+    public function testWaitThrowsTheCallbackFailureWhenAThenableRunsTheQueue(): void
+    {
+        $thenable = new class {
+            public function then(?callable $onFulfilled = null, ?callable $onRejected = null): void
+            {
+                P\Utils::queue()->run();
+                $onFulfilled('b');
+            }
+        };
+        $calls = 0;
+        $each = new EachPromise(['a', $thenable], [
+            'concurrency' => static function () use (&$calls): int {
+                return ++$calls > 1 ? 2 : 0;
+            },
+            'fulfilled' => static function (string $value): void {
+                throw new \RuntimeException('failed for '.$value);
+            },
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('failed for a');
+        $each->promise()->wait();
+    }
+
+    public function testWaitThrowsACallbackFailureThatFollowsFulfilment(): void
+    {
+        $each = new EachPromise([1], [
+            'fulfilled' => static function (int $value, int $idx, Promise $aggregate): void {
+                $aggregate->resolve(null);
+
+                throw new \RuntimeException('callback failed');
+            },
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('callback failed');
+        $each->promise()->wait();
+    }
+
+    public function testRefillFailureReachesTheAggregateWhenTheQueueRuns(): void
+    {
+        $error = new \RuntimeException('concurrency failed');
+        $calls = 0;
+        $aggregate = (new EachPromise([1, 2], [
+            'concurrency' => static function () use (&$calls, $error): int {
+                if (++$calls === 2) {
+                    throw $error;
+                }
+
+                return 1;
+            },
+        ]))->promise();
+        $observed = null;
+        $aggregate->otherwise(static function (\RuntimeException $reason) use (&$observed): void {
+            $observed = $reason;
+        });
+
+        P\Utils::queue()->run();
+        $this->assertSame($error, $observed);
+    }
+
+    public function testRefillFailureAfterRejectionKeepsTheFirstReason(): void
+    {
+        $each = new EachPromise([1], [
+            'concurrency' => static function () use (&$each): int {
+                $each->promise()->reject(new \RuntimeException('first'));
+
+                throw new \RuntimeException('second');
+            },
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('first');
+        $each->promise()->wait();
+    }
+
+    public function testWaitThrowsARefillFailureThatFollowsFulfilment(): void
+    {
+        $calls = 0;
+        $each = new EachPromise([1], [
+            'concurrency' => static function () use (&$each, &$calls): int {
+                if (++$calls === 1) {
+                    return 0;
+                }
+                $each->promise()->resolve(null);
+
+                throw new \RuntimeException('concurrency failed');
+            },
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('concurrency failed');
+        $each->promise()->wait();
+    }
+
     public function testDoesNotCallNextOnIteratorUntilNeededWhenWaiting(): void
     {
         $results = [];
