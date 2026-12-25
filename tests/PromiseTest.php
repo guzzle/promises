@@ -362,6 +362,26 @@ class PromiseTest extends TestCase
         $this->assertTrue(P\State::isRejected($inner));
     }
 
+    public function testCancelsAdoptedPromiseThatOverridesCancel(): void
+    {
+        $p = new Promise();
+        $inner = new class extends Promise {
+            public $cancelled = false;
+
+            public function cancel(): void
+            {
+                $this->cancelled = true;
+                parent::cancel();
+            }
+        };
+        $p->resolve($inner);
+        $p->cancel();
+
+        $this->assertTrue($inner->cancelled);
+        $this->assertTrue(P\State::isRejected($p));
+        $this->assertTrue(P\State::isRejected($inner));
+    }
+
     public function testFollowsOutcomeOfAdoptedPromiseWhenCancelled(): void
     {
         $inner = new Promise(null, function () use (&$inner): void {
@@ -888,6 +908,25 @@ class PromiseTest extends TestCase
             });
             for ($i = 0; $i < $length; ++$i) {
                 $p = $p->then();
+            }
+            $p->cancel();
+        }
+
+        $this->assertCount(2, $depths);
+        $this->assertSame($depths[0], $depths[1]);
+    }
+
+    public function testDoesNotGrowStackWhenCancellingChainOfAdoptedPromises(): void
+    {
+        $depths = [];
+        foreach ([1, 100] as $length) {
+            $p = new Promise(null, function () use (&$depths): void {
+                $depths[] = count(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS));
+            });
+            for ($i = 0; $i < $length; ++$i) {
+                $outer = new Promise();
+                $outer->resolve($p);
+                $p = $outer;
             }
             $p->cancel();
         }

@@ -185,8 +185,7 @@ class Promise implements PromiseInterface
             $failure = $e;
         }
 
-        while ($chain) {
-            [$promise, $adopted] = array_pop($chain);
+        foreach (array_reverse($chain) as [$promise, $adopted]) {
             try {
                 if ($failure !== null) {
                     $reason = $failure;
@@ -325,7 +324,11 @@ class Promise implements PromiseInterface
         // cancel functions no longer apply; waiting and cancellation are
         // forwarded to the adopted thenable instead, cancellation at most once.
         $this->waitFn = $this->waitList = null;
-        $this->cancelFn = method_exists($thenable, 'cancel') ? [$thenable, 'cancel'] : null;
+        if (get_class($thenable) === self::class) {
+            $this->cancelFn = $thenable;
+        } else {
+            $this->cancelFn = method_exists($thenable, 'cancel') ? [$thenable, 'cancel'] : null;
+        }
 
         if ($thenable instanceof self) {
             // A marker entry among the adopted promise's handlers settles this
