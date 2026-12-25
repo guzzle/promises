@@ -259,6 +259,39 @@ class PromiseTest extends TestCase
         $this->assertTrue(P\State::isRejected($p2));
     }
 
+    public function testKeepsWaitListsShortInChainOfPromises(): void
+    {
+        $longest = 0;
+        $p = new Promise();
+        for ($i = 0; $i < 2100; ++$i) {
+            $p = $p->then();
+            $waitList = PropertyHelper::get($p, 'waitList');
+            $longest = max($longest, count($waitList), is_array($waitList[0]) ? count($waitList[0]) : 0);
+        }
+
+        $this->assertSame(32, $longest);
+    }
+
+    public function testWaitsOnEveryPromiseInChainOfPromises(): void
+    {
+        $waited = $inner = [];
+        $chain = [$p = new Promise()];
+        for ($i = 0; $i < 2000; ++$i) {
+            $chain[] = $p = $p->then();
+        }
+        array_pop($chain);
+        foreach ($chain as $i => $promise) {
+            $inner[$i] = new Promise(function () use (&$waited, &$inner, $i): void {
+                $waited[] = $i;
+                $inner[$i]->resolve($i);
+            });
+            $promise->resolve($inner[$i]);
+        }
+
+        $this->assertSame(1999, $p->wait());
+        $this->assertSame(range(0, 1999), $waited);
+    }
+
     public function testCannotCancelNonPending(): void
     {
         $p = new Promise();
