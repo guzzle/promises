@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## 3.3.0 - Upcoming
+
+### Changed
+
+- Changed `EachPromise` to reject as soon as a callback throws
+
+
 ## 3.2.1 - Upcoming
 
 ### Fixed
