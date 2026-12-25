@@ -135,6 +135,47 @@ class UtilsTest extends TestCase
         $this->assertSame(['b', 'c'], $result);
     }
 
+    public function testSomeAggregatesInInputOrderWithUnsortedKeys(): void
+    {
+        $a = new Promise();
+        $b = new Promise();
+        $c = new Promise();
+        $d = P\Utils::some(2, ['z' => $a, 'y' => $b, 'x' => $c]);
+        $c->resolve('c');
+        $a->resolve('a');
+        $b->resolve('b');
+        $d->then(function ($value) use (&$result): void { $result = $value; });
+        P\Utils::queue()->run();
+        $this->assertSame(['a', 'c'], $result);
+    }
+
+    public function testSomeAggregatesInInputOrderWhenAThenableRunsTheQueue(): void
+    {
+        $b = new class {
+            public function then(?callable $onFulfilled = null, ?callable $onRejected = null): void
+            {
+                P\Utils::queue()->run();
+                $onFulfilled('b');
+            }
+        };
+        $c = new Promise();
+        $d = P\Utils::some(2, [new RejectedPromise('a'), $b, $c]);
+        $c->resolve('c');
+        $this->assertSame(['b', 'c'], $d->wait());
+    }
+
+    public function testSomeAggregatesWinnersWithRepeatedKeys(): void
+    {
+        $gen = (static function (): \Generator {
+            yield from ['a', 'b'];
+            yield from ['c', 'd'];
+        })();
+        $d = P\Utils::some(3, $gen);
+        $d->then(function ($value) use (&$result): void { $result = $value; });
+        P\Utils::queue()->run();
+        $this->assertSame(['a', 'b', 'c'], $result);
+    }
+
     public function testSomeRejectsWhenTooManyRejections(): void
     {
         $a = new Promise();
@@ -173,6 +214,15 @@ class UtilsTest extends TestCase
         $this->assertSame(['a', 'b'], $d->wait());
     }
 
+    public function testSomeIncludesValuesAddedBeforeWaiting(): void
+    {
+        $promises = new \ArrayIterator();
+        $d = P\Utils::some(2, $promises);
+        $promises[] = 'a';
+        $promises[] = 'b';
+        $this->assertSame(['a', 'b'], $d->wait());
+    }
+
     public function testThrowsIfImpossibleToWaitForSomeCount(): void
     {
         $this->expectException(AggregateException::class);
@@ -194,6 +244,20 @@ class UtilsTest extends TestCase
         $a->resolve('a');
         $b->resolve('b');
         $d->wait();
+    }
+
+    public function testSomeFulfillsWithEmptyArrayForZeroCountWithoutIterating(): void
+    {
+        $started = false;
+        $gen = (static function () use (&$started): \Generator {
+            $started = true;
+            yield 'a';
+        })();
+        $d = P\Utils::some(0, $gen);
+        $d->then(function ($value) use (&$result): void { $result = $value; });
+        P\Utils::queue()->run();
+        $this->assertSame([], $result);
+        $this->assertFalse($started);
     }
 
     public function testAnyReturnsFirstMatch(): void
