@@ -150,7 +150,12 @@ final class Coroutine implements PromiseInterface
     public function cancel(): void
     {
         if (isset($this->currentPromise)) {
-            $this->currentPromise->cancel();
+            $current = $this->currentPromise;
+            $current->cancel();
+            if ($this->currentPromise === $current) {
+                // Keep the result's cancel function from cancelling it again.
+                $this->currentPromise = null;
+            }
         }
 
         $this->result->cancel();
