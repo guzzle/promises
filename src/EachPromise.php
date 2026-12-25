@@ -44,6 +44,8 @@ class EachPromise implements PromisorInterface
 
     private bool $stepWhileLocked = false;
 
+    private bool $currentDeferred = false;
+
     /**
      * Configuration hash can include the following key value pairs:
      *
@@ -192,6 +194,7 @@ class EachPromise implements PromisorInterface
 
     private function addPending(): bool
     {
+        $this->currentDeferred = false;
         if (!$this->iterable || !$this->iterable->valid()) {
             return false;
         }
@@ -243,20 +246,26 @@ class EachPromise implements PromisorInterface
 
         try {
             $this->iterable->next();
+            $this->currentDeferred = true;
             $this->mutex = false;
         } catch (\Throwable $e) {
-            $this->aggregate->reject($e);
+            if (!State::isSettled($this->aggregate)) {
+                $this->aggregate->reject($e);
+            }
             $this->mutex = false;
 
+            return false;
+        }
+
+        // Advancing can settle the aggregate; admit nothing more.
+        if (State::isSettled($this->aggregate)) {
             return false;
         }
 
         // Run the completion check that locked steps skipped.
         if ($this->stepWhileLocked) {
             $this->stepWhileLocked = false;
-            if (!State::isSettled($this->aggregate)) {
-                $this->checkIfFinished();
-            }
+            $this->checkIfFinished();
         }
 
         return true;
@@ -274,7 +283,7 @@ class EachPromise implements PromisorInterface
         // Only refill pending promises if we are not locked, preventing the
         // EachPromise to recursively invoke the provided iterator, which
         // cause a fatal error: "Cannot resume an already running generator"
-        if ($this->advanceIterator() && !$this->checkIfFinished()) {
+        if (($this->currentDeferred || $this->advanceIterator()) && !$this->checkIfFinished()) {
             // Add more pending promises if possible.
             $this->refillPending();
         }

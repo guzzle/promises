@@ -6,6 +6,8 @@
 ### Fixed
 
 - Fixed quadratic memory use of chains of pending promises
+- Fixed `EachPromise` skipping an item when its concurrency limit drops
+- Fixed `EachPromise` throwing when settled while its iterator advances
 
 
 ## 3.2.0 - 2026-11-21
