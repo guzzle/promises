@@ -71,6 +71,36 @@ class CoroutineTest extends TestCase
         $coroutine->resolve();
     }
 
+    public function testRejectsWithTypeErrorWhenResolvedWithSelf(): void
+    {
+        $coroutine = new Coroutine(function (): \Generator { yield new Promise(); });
+        $coroutine->resolve($coroutine);
+
+        $this->assertSame(PromiseInterface::REJECTED, $coroutine->getState());
+
+        try {
+            $coroutine->wait();
+            $this->fail();
+        } catch (\TypeError $e) {
+            $this->assertSame('Cannot fulfill or reject a promise with itself', $e->getMessage());
+        }
+    }
+
+    public function testRejectsWithTypeErrorWhenRejectedWithSelf(): void
+    {
+        $coroutine = new Coroutine(function (): \Generator { yield new Promise(); });
+        $coroutine->reject($coroutine);
+
+        $this->assertSame(PromiseInterface::REJECTED, $coroutine->getState());
+
+        try {
+            $coroutine->wait();
+            $this->fail();
+        } catch (\TypeError $e) {
+            $this->assertSame('Cannot fulfill or reject a promise with itself', $e->getMessage());
+        }
+    }
+
     public function testShouldCancelResultPromiseAndOutsideCurrentPromise(): void
     {
         $coroutine = new Coroutine(function (): \Generator { yield 0; });

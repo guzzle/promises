@@ -64,8 +64,11 @@ Rejection reasons are never adopted. `reject()` and `Create::rejectionFor()`
 throw an `InvalidArgumentException` for a promise or other thenable reason,
 where 3.x silently adopted the promise's eventual state. A reason that a foreign
 thenable rejects with is passed on as it is, even when it is a thenable.
-Resolving or rejecting a promise with itself now rejects it with a `TypeError`
-instead of throwing a `LogicException`.
+Resolving or rejecting a promise with itself now rejects it with a `TypeError`,
+where 3.x threw a `LogicException` for a `Promise` and ran out of memory waiting
+on a `Coroutine`. Resolving a `Promise` with one that already adopts it,
+directly or through other `Promise` instances, rejects it with a `TypeError` as
+well, where waiting on it ran out of memory in 3.x.
 
 #### Removed Is Class
 

@@ -139,12 +139,12 @@ final class Coroutine implements PromiseInterface
 
     public function resolve($value = null): void
     {
-        $this->result->resolve($value);
+        $this->result->resolve($value === $this ? $this->result : $value);
     }
 
     public function reject($reason): void
     {
-        $this->result->reject($reason);
+        $this->result->reject($reason === $this ? $this->result : $reason);
     }
 
     public function cancel(): void
