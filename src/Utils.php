@@ -86,6 +86,7 @@ final class Utils
      */
     public static function inspect(PromiseInterface $promise): array
     {
+        /** @var array|null $result */
         $result = null;
         $getResult = static function () use (&$result): ?array {
             return $result;
