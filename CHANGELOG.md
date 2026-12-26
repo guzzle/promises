@@ -8,7 +8,7 @@
 - Changed `EachPromise` to reject as soon as a callback throws
 
 
-## 3.2.2 - Upcoming
+## 3.2.2 - 2026-12-26
 
 ### Fixed
 
