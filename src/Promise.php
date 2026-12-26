@@ -319,22 +319,43 @@ class Promise implements PromiseInterface
             return;
         }
 
+        if ($thenable instanceof self) {
+            // A cycle has an adopter per link, so stop when either runs out.
+            $cursor = $thenable;
+            $handlers = $thenable->adopted ? $this->handlers : [];
+            while ($handlers && $cursor->adopted instanceof self) {
+                $cursor = $cursor->adopted;
+                if ($cursor === $this) {
+                    $this->settleWith(
+                        self::REJECTED,
+                        new \TypeError('Cannot fulfill a promise with a promise that adopts it')
+                    );
+
+                    return;
+                }
+                $handler = array_pop($handlers);
+                if (isset($handler[3])) {
+                    array_push($handlers, ...$handler[0]->handlers ?? []);
+                }
+            }
+
+            // A marker entry among the adopted promise's handlers settles this
+            // promise, which then dispatches its own handlers.
+            $thenable->handlers[] = [$this, null, null, true];
+        }
+
         $this->adopted = $thenable;
         // The resolver has committed to the thenable, so the original wait and
         // cancel functions no longer apply; waiting and cancellation are
         // forwarded to the adopted thenable instead, cancellation at most once.
-        $this->waitFn = $this->waitList = null;
         if (get_class($thenable) === self::class) {
             $this->cancelFn = $thenable;
         } else {
             $this->cancelFn = method_exists($thenable, 'cancel') ? [$thenable, 'cancel'] : null;
         }
+        $this->waitFn = $this->waitList = null;
 
         if ($thenable instanceof self) {
-            // A marker entry among the adopted promise's handlers settles this
-            // promise, which then dispatches its own handlers.
-            $thenable->handlers[] = [$this, null, null, true];
-
             return;
         }
 

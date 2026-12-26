@@ -10,6 +10,8 @@
 - Changed handlers of an adopting promise to run after the adopted promise's handlers
 - Changed cancelling an adopting promise to cancel the adopted promise
 - Changed adoption of foreign thenables to follow the Promises/A+ resolution procedure
+- Changed `Promise` adoption cycles to reject with a `TypeError`
+- Changed `Coroutine` to reject with a `TypeError` when given itself
 
 ### Removed
 

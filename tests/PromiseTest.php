@@ -419,16 +419,23 @@ class PromiseTest extends TestCase
         $this->assertInstanceOf(CancellationException::class, $reason);
     }
 
-    public function testCancelsPromisesThatAdoptEachOther(): void
+    public function testCancelsAdoptedPromiseOnceWhenItCancelsAdoptingPromise(): void
     {
-        $a = new Promise();
-        $b = new Promise();
-        $a->resolve($b);
-        $b->resolve($a);
-        $a->cancel();
+        $p = new Promise();
+        $next = new Promise();
+        $next->resolve(new Promise());
+        $cancelled = 0;
+        $inner = new Promise(null, function () use (&$inner, $p, $next, &$cancelled): void {
+            if (++$cancelled === 1) {
+                $p->cancel();
+                $inner->resolve($next);
+            }
+        });
+        $p->resolve($inner);
+        $p->cancel();
 
-        $this->assertTrue(P\State::isRejected($a));
-        $this->assertTrue(P\State::isRejected($b));
+        $this->assertTrue(P\State::isRejected($p));
+        $this->assertTrue(P\State::isPending($inner));
     }
 
     public function testKeepsAdoptingPromiseItsCancelFunctionResolvedItWith(): void
@@ -1611,6 +1618,54 @@ class PromiseTest extends TestCase
         } catch (\TypeError $e) {
             $this->assertSame('Cannot fulfill or reject a promise with itself', $e->getMessage());
         }
+    }
+
+    public function testRejectsWithTypeErrorWhenResolvedWithPromiseThatAdoptsIt(): void
+    {
+        $a = new Promise();
+        $b = new Promise();
+        $c = new Promise();
+        $d = new Promise();
+        $a->resolve($b);
+        $b->resolve($c);
+        $c->then();
+        $c->resolve($d);
+        $d->resolve($a);
+
+        $this->assertTrue(P\State::isRejected($d));
+
+        try {
+            $a->wait();
+            $this->fail();
+        } catch (\TypeError $e) {
+            $this->assertSame('Cannot fulfill a promise with a promise that adopts it', $e->getMessage());
+        }
+    }
+
+    public function testRejectsCycleClosedByReleasingWaitFunction(): void
+    {
+        $wait = new class {
+            public \Closure $onRelease;
+
+            public function __invoke(): void
+            {
+            }
+
+            public function __destruct()
+            {
+                ($this->onRelease)();
+            }
+        };
+        $a = new Promise($wait);
+        $b = new Promise();
+        $wait->onRelease = function () use ($a, $b): void {
+            $b->resolve($a);
+        };
+        unset($wait);
+        $a->resolve($b);
+        P\Utils::queue()->run();
+
+        $this->assertTrue(P\State::isRejected($a));
     }
 
     public function testDoesNotBlowStackWhenWaitingOnNestedThens(): void
