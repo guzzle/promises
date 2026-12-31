@@ -199,8 +199,9 @@ final class Utils
     public static function all(iterable $promises, bool $recursive = false, array $config = []): PromiseInterface
     {
         $results = [];
+        $keys = [];
         $promise = Each::of(
-            $promises,
+            self::keyByPosition($promises, $keys),
             function ($value, $idx) use (&$results): void {
                 $results[$idx] = $value;
             },
@@ -210,10 +211,8 @@ final class Utils
                 }
             },
             $config
-        )->then(function () use (&$results) {
-            ksort($results);
-
-            return $results;
+        )->then(function () use (&$results, &$keys) {
+            return self::restoreKeys($results, $keys);
         });
 
         if (true === $recursive) {
@@ -332,9 +331,10 @@ final class Utils
     public static function settle(iterable $promises, bool $recursive = false, array $config = []): PromiseInterface
     {
         $results = [];
+        $keys = [];
 
         $promise = Each::of(
-            $promises,
+            self::keyByPosition($promises, $keys),
             function ($value, $idx) use (&$results): void {
                 $results[$idx] = ['state' => PromiseInterface::FULFILLED, 'value' => $value];
             },
@@ -342,10 +342,8 @@ final class Utils
                 $results[$idx] = ['state' => PromiseInterface::REJECTED, 'reason' => $reason];
             },
             $config
-        )->then(function () use (&$results) {
-            ksort($results);
-
-            return $results;
+        )->then(function () use (&$results, &$keys) {
+            return self::restoreKeys($results, $keys);
         });
 
         if (true === $recursive) {
@@ -389,31 +387,64 @@ final class Utils
     }
 
     /**
-     * @param iterable<mixed> $promises
+     * @template TValue
+     *
+     * @param array<int, TValue>    $results Results keyed by input position.
+     * @param array<int, array-key> $keys    Original keys by input position.
+     *
+     * @return array<array-key, TValue>
+     */
+    private static function restoreKeys(array $results, array $keys): array
+    {
+        ksort($results);
+
+        $restored = [];
+        foreach ($results as $position => $value) {
+            $restored[$keys[$position] ?? $position] = $value;
+        }
+
+        return $restored;
+    }
+
+    /**
+     * @param iterable<mixed>            $promises
+     * @param array<int, array-key>|null $keys     Original keys by position,
+     *                                             filled as items are read.
      *
      * @return \Iterator<int, PromiseInterface<mixed, mixed>>
      */
-    private static function keyByPosition(iterable $promises): \Iterator
+    private static function keyByPosition(iterable $promises, ?array &$keys = null): \Iterator
     {
         // An IteratorIterator or generator can miss items added to the input.
-        return new class(Create::iterFor($promises)) implements \Iterator {
+        return new class(Create::iterFor($promises), $keys) implements \Iterator {
             private \Iterator $inner;
 
             private int $key = 0;
 
             private int $position = 0;
 
-            public function __construct(\Iterator $inner)
+            /** @var array<int, array-key>|null */
+            private ?array $keys;
+
+            /**
+             * @param array<int, array-key>|null $keys
+             */
+            public function __construct(\Iterator $inner, ?array &$keys = null)
             {
                 $this->inner = $inner;
+                $this->keys = &$keys;
             }
 
             public function current(): PromiseInterface
             {
                 // Reading the item can run code that advances the iterator.
                 $position = $this->position;
+                $originalKey = $this->inner->key();
                 $promise = Create::promiseFor($this->inner->current());
                 $this->key = $position;
+                if ($this->keys !== null) {
+                    $this->keys[$position] = $originalKey;
+                }
 
                 return $promise;
             }

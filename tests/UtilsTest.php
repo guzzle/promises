@@ -73,6 +73,28 @@ class UtilsTest extends TestCase
         $this->assertSame(['a', 'b', 'c'], $result);
     }
 
+    public function testAllPreservesInputKeyOrder(): void
+    {
+        $b = new Promise();
+        $a = new Promise();
+        $aggregate = P\Utils::all(['b' => $b, 'a' => $a]);
+        $a->resolve(1);
+        $b->resolve(2);
+
+        $this->assertSame(['b' => 2, 'a' => 1], $aggregate->wait());
+    }
+
+    public function testSettlePreservesInputKeyOrder(): void
+    {
+        $this->assertSame(
+            [
+                'b' => ['state' => 'fulfilled', 'value' => 2],
+                'a' => ['state' => 'rejected', 'reason' => 'nope'],
+            ],
+            P\Utils::settle(['b' => 2, 'a' => new RejectedPromise('nope')])->wait()
+        );
+    }
+
     public function testPromisesDynamicallyAddedToStack(): void
     {
         $promises = new \ArrayIterator();
