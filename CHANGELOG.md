@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## Unreleased
+
+### Fixed
+
+- Fixed `Utils::all()` and `Utils::settle()` returning results in key order
+  instead of input order
+
+
 ## 3.3.0 - 2026-12-26
 
 ### Changed
